@@ -1,11 +1,13 @@
 .window-header {
-  padding: 14px 20px;
-  border-bottom: rgba(0, 0, 0, 0.1) 1px solid;
+  padding: 12px 16px;
+  padding-top: max(12px, env(safe-area-inset-top));
+  border-bottom: none;
   position: relative;
 
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 8px;
 }
 
 .window-header-title {
