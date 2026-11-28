@@ -241,6 +241,18 @@ export function validString(x: string): boolean {
   return x?.length > 0;
 }
 
+const SERVICE_PROVIDER_BY_LOWERCASE = new Map<string, ServiceProvider>(
+  Object.values(ServiceProvider).map((p) => [p.toLowerCase(), p]),
+);
+
+function normalizeServiceProvider(
+  provider?: string,
+): ServiceProvider | undefined {
+  return provider
+    ? SERVICE_PROVIDER_BY_LOWERCASE.get(provider.toLowerCase())
+    : undefined;
+}
+
 export function getHeaders(ignoreHeaders: boolean = false) {
   const accessStore = useAccessStore.getState();
   const chatStore = useChatStore.getState();
@@ -256,20 +268,20 @@ export function getHeaders(ignoreHeaders: boolean = false) {
 
   function getConfig() {
     const modelConfig = chatStore.currentSession().mask.modelConfig;
-    const isGoogle = modelConfig.providerName === ServiceProvider.Google;
-    const isAzure = modelConfig.providerName === ServiceProvider.Azure;
-    const isAnthropic = modelConfig.providerName === ServiceProvider.Anthropic;
-    const isBaidu = modelConfig.providerName == ServiceProvider.Baidu;
-    const isByteDance = modelConfig.providerName === ServiceProvider.ByteDance;
-    const isAlibaba = modelConfig.providerName === ServiceProvider.Alibaba;
-    const isMoonshot = modelConfig.providerName === ServiceProvider.Moonshot;
-    const isIflytek = modelConfig.providerName === ServiceProvider.Iflytek;
-    const isDeepSeek = modelConfig.providerName === ServiceProvider.DeepSeek;
-    const isXAI = modelConfig.providerName === ServiceProvider.XAI;
-    const isChatGLM = modelConfig.providerName === ServiceProvider.ChatGLM;
-    const isSiliconFlow =
-      modelConfig.providerName === ServiceProvider.SiliconFlow;
-    const isAI302 = modelConfig.providerName === ServiceProvider["302.AI"];
+    const providerName = normalizeServiceProvider(modelConfig.providerName);
+    const isGoogle = providerName === ServiceProvider.Google;
+    const isAzure = providerName === ServiceProvider.Azure;
+    const isAnthropic = providerName === ServiceProvider.Anthropic;
+    const isBaidu = providerName === ServiceProvider.Baidu;
+    const isByteDance = providerName === ServiceProvider.ByteDance;
+    const isAlibaba = providerName === ServiceProvider.Alibaba;
+    const isMoonshot = providerName === ServiceProvider.Moonshot;
+    const isIflytek = providerName === ServiceProvider.Iflytek;
+    const isDeepSeek = providerName === ServiceProvider.DeepSeek;
+    const isXAI = providerName === ServiceProvider.XAI;
+    const isChatGLM = providerName === ServiceProvider.ChatGLM;
+    const isSiliconFlow = providerName === ServiceProvider.SiliconFlow;
+    const isAI302 = providerName === ServiceProvider["302.AI"];
     const isEnabledAccessControl = accessStore.enabledAccessControl();
     const apiKey = isGoogle
       ? accessStore.googleApiKey
@@ -365,8 +377,8 @@ export function getHeaders(ignoreHeaders: boolean = false) {
   return headers;
 }
 
-export function getClientApi(provider: ServiceProvider): ClientApi {
-  switch (provider) {
+export function getClientApi(provider?: ServiceProvider | string): ClientApi {
+  switch (normalizeServiceProvider(provider)) {
     case ServiceProvider.Google:
       return new ClientApi(ModelProvider.GeminiPro);
     case ServiceProvider.Anthropic:

@@ -30,6 +30,8 @@ import { type ClientApi, getClientApi } from "../client/api";
 import { useAccessStore } from "../store";
 import clsx from "clsx";
 import { initializeMcpSystem, isMcpEnabled } from "../mcp/actions";
+import { showConfirm } from "./ui-lib";
+import { checkVersionAndPromptCacheClear } from "../utils/version-cache";
 
 export function Loading(props: { noLogo?: boolean }) {
   return (
@@ -242,6 +244,10 @@ export function Home() {
   useEffect(() => {
     console.log("[Config] got config from build time", getClientConfig());
     useAccessStore.getState().fetch();
+    void checkVersionAndPromptCacheClear({
+      confirm: showConfirm,
+      lang: getLang(),
+    });
 
     const initMcp = async () => {
       try {
