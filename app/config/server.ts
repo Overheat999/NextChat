@@ -115,14 +115,21 @@ const ACCESS_CODES = (function getAccessCodes(): Set<string> {
 
 function getApiKey(keys?: string) {
   const apiKeyEnvVar = keys ?? "";
-  const apiKeys = apiKeyEnvVar.split(",").map((v) => v.trim());
+  const apiKeys = apiKeyEnvVar
+    .split(",")
+    .map((v) => v.trim())
+    .filter(Boolean);
+  if (apiKeys.length === 0) {
+    return "";
+  }
   const randomIndex = Math.floor(Math.random() * apiKeys.length);
   const apiKey = apiKeys[randomIndex];
   if (apiKey) {
+    const maskedKey = apiKey.length > 4 ? `***${apiKey.slice(-4)}` : "****";
     console.log(
       `[Server Config] using ${randomIndex + 1} of ${
         apiKeys.length
-      } api key - ${apiKey}`,
+      } api key (${maskedKey})`,
     );
   }
 
@@ -276,3 +283,5 @@ export const getServerSideConfig = () => {
     enableMcp: process.env.ENABLE_MCP === "true",
   };
 };
+
+export type ServerConfig = ReturnType<typeof getServerSideConfig>;

@@ -40,6 +40,21 @@ import { executeMcpAction, getAllTools, isMcpEnabled } from "../mcp/actions";
 import { extractMcpJson, isMcpJson } from "../mcp/utils";
 
 const localStorage = safeLocalStorage();
+const summarizingSessionIds = new Set<string>();
+
+function getHistoryTokenBudget(modelConfig: {
+  model?: string;
+  providerName?: string;
+  max_tokens?: number;
+}) {
+  const isGoogleModel =
+    modelConfig.providerName === ServiceProvider.Google ||
+    modelConfig.model?.toLowerCase().includes("gemini");
+  if (isGoogleModel) {
+    return Math.max(modelConfig.max_tokens || 0, 200000);
+  }
+  return Math.max(modelConfig.max_tokens || 4000, 16000);
+}
 
 export type ChatMessageTool = {
   id: string;
@@ -616,7 +631,7 @@ export const useChatStore = createPersistStore(
           : shortTermMemoryStartIndex;
         // and if user has cleared history messages, we should exclude the memory too.
         const contextStartIndex = Math.max(clearContextIndex, memoryStartIndex);
-        const maxTokenThreshold = modelConfig.max_tokens;
+        const maxTokenThreshold = getHistoryTokenBudget(modelConfig);
 
         // get recent messages as much as possible
         const reversedRecentMessages = [];
@@ -735,8 +750,9 @@ export const useChatStore = createPersistStore(
           .slice(summarizeIndex);
 
         const historyMsgLength = countMessages(toBeSummarizedMsgs);
+        const maxSummarizeInputTokens = getHistoryTokenBudget(modelConfig);
 
-        if (historyMsgLength > (modelConfig?.max_tokens || 4000)) {
+        if (historyMsgLength > maxSummarizeInputTokens) {
           const n = toBeSummarizedMsgs.length;
           toBeSummarizedMsgs = toBeSummarizedMsgs.slice(
             Math.max(0, n - modelConfig.historyMessageCount),
@@ -759,42 +775,51 @@ export const useChatStore = createPersistStore(
 
         if (
           historyMsgLength > modelConfig.compressMessageLengthThreshold &&
-          modelConfig.sendMemory
+          modelConfig.sendMemory &&
+          !summarizingSessionIds.has(session.id)
         ) {
           /** Destruct max_tokens while summarizing
            * this param is just shit
            **/
           const { max_tokens, ...modelcfg } = modelConfig;
-          api.llm.chat({
-            messages: toBeSummarizedMsgs.concat(
-              createMessage({
-                role: "system",
-                content: Locale.Store.Prompt.Summarize,
-                date: "",
-              }),
-            ),
-            config: {
-              ...modelcfg,
-              stream: true,
-              model,
-              providerName,
-            },
-            onUpdate(message) {
-              session.memoryPrompt = message;
-            },
-            onFinish(message, responseRes) {
-              if (responseRes?.status === 200) {
-                console.log("[Memory] ", message);
-                get().updateTargetSession(session, (session) => {
-                  session.lastSummarizeIndex = lastSummarizeIndex;
-                  session.memoryPrompt = message; // Update the memory prompt for stored it in local storage
-                });
-              }
-            },
-            onError(err) {
+          summarizingSessionIds.add(session.id);
+          api.llm
+            .chat({
+              messages: toBeSummarizedMsgs.concat(
+                createMessage({
+                  role: "user",
+                  content: Locale.Store.Prompt.Summarize,
+                  date: "",
+                }),
+              ),
+              config: {
+                ...modelcfg,
+                stream: true,
+                model,
+                providerName,
+              },
+              onUpdate(message) {
+                session.memoryPrompt = message;
+              },
+              onFinish(message, responseRes) {
+                summarizingSessionIds.delete(session.id);
+                if (responseRes?.status === 200) {
+                  console.log("[Memory] ", message);
+                  get().updateTargetSession(session, (session) => {
+                    session.lastSummarizeIndex = lastSummarizeIndex;
+                    session.memoryPrompt = message; // Update the memory prompt for stored it in local storage
+                  });
+                }
+              },
+              onError(err) {
+                summarizingSessionIds.delete(session.id);
+                console.error("[Summarize] ", err);
+              },
+            })
+            .catch((err) => {
+              summarizingSessionIds.delete(session.id);
               console.error("[Summarize] ", err);
-            },
-          });
+            });
         }
       },
 

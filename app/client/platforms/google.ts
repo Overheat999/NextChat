@@ -14,7 +14,7 @@ import {
   usePluginStore,
   ChatMessageTool,
 } from "@/app/store";
-import { stream } from "@/app/utils/chat";
+import { streamWithThink } from "@/app/utils/chat";
 import { getClientConfig } from "@/app/config/client";
 import { GEMINI_BASE_URL } from "@/app/constant";
 
@@ -58,13 +58,16 @@ export class GeminiProApi implements LLMApi {
 
     return chatPath;
   }
+
   extractMessage(res: any) {
     console.log("[Response] gemini-pro response: ", res);
 
     const getTextFromParts = (parts: any[]) => {
       if (!Array.isArray(parts)) return "";
+      const nonThoughtParts = parts.filter((part) => !part?.thought);
+      const targetParts = nonThoughtParts.length > 0 ? nonThoughtParts : parts;
 
-      return parts
+      return targetParts
         .map((part) => part?.text || "")
         .filter((text) => text.trim() !== "")
         .join("\n\n");
@@ -79,18 +82,18 @@ export class GeminiProApi implements LLMApi {
 
     return (
       getTextFromParts(res?.candidates?.at(0)?.content?.parts) ||
-      content || //getTextFromParts(res?.at(0)?.candidates?.at(0)?.content?.parts) ||
+      content ||
       res?.error?.message ||
       ""
     );
   }
+
   speech(options: SpeechOptions): Promise<ArrayBuffer> {
     throw new Error("Method not implemented.");
   }
 
   async chat(options: ChatOptions): Promise<void> {
     const apiClient = this;
-    let multimodal = false;
 
     // try get base64image from local cache image_url
     const _messages: ChatOptions["messages"] = [];
@@ -98,12 +101,23 @@ export class GeminiProApi implements LLMApi {
       const content = await preProcessImageContent(v.content);
       _messages.push({ role: v.role, content });
     }
-    const messages = _messages.map((v) => {
-      let parts: any[] = [{ text: getMessageTextContent(v) }];
+
+    const systemParts: Array<{ text: string }> = [];
+    const messages: Array<{ role: string; parts: any[] }> = [];
+
+    for (const v of _messages) {
+      const textContent = getMessageTextContent(v);
+      if (v.role === "system") {
+        if (textContent.trim().length > 0) {
+          systemParts.push({ text: textContent });
+        }
+        continue;
+      }
+
+      let parts: any[] = [{ text: textContent }];
       if (isVisionModel(options.config.model)) {
         const images = getMessageImages(v);
         if (images.length > 0) {
-          multimodal = true;
           parts = parts.concat(
             images.map((image) => {
               const imageType = image.split(";")[0].split(":")[1];
@@ -118,28 +132,29 @@ export class GeminiProApi implements LLMApi {
           );
         }
       }
-      return {
-        role: v.role.replace("assistant", "model").replace("system", "user"),
-        parts: parts,
-      };
-    });
+      messages.push({
+        role: v.role === "assistant" ? "model" : "user",
+        parts,
+      });
+    }
 
     // google requires that role in neighboring messages must not be the same
     for (let i = 0; i < messages.length - 1; ) {
-      // Check if current and next item both have the role "model"
       if (messages[i].role === messages[i + 1].role) {
-        // Concatenate the 'parts' of the current and next item
         messages[i].parts = messages[i].parts.concat(messages[i + 1].parts);
-        // Remove the next item
         messages.splice(i + 1, 1);
       } else {
-        // Move to the next item
         i++;
       }
     }
-    // if (visionModel && messages.length > 1) {
-    //   options.onError?.(new Error("Multiturn chat is not enabled for models/gemini-pro-vision"));
-    // }
+
+    // Fallback if conversation only contains system messages
+    if (messages.length === 0 && systemParts.length > 0) {
+      messages.push({
+        role: "user",
+        parts: systemParts.splice(0, systemParts.length),
+      });
+    }
 
     const accessStore = useAccessStore.getState();
 
@@ -152,14 +167,13 @@ export class GeminiProApi implements LLMApi {
     };
     const requestPayload = {
       contents: messages,
+      ...(systemParts.length > 0
+        ? { systemInstruction: { parts: systemParts } }
+        : {}),
       generationConfig: {
-        // stopSequences: [
-        //   "Title"
-        // ],
         temperature: modelConfig.temperature,
         maxOutputTokens: modelConfig.max_tokens,
         topP: modelConfig.top_p,
-        // "topK": modelConfig.top_k,
       },
       safetySettings: [
         {
@@ -181,7 +195,7 @@ export class GeminiProApi implements LLMApi {
       ],
     };
 
-    let shouldStream = !!options.config.stream;
+    const shouldStream = !!options.config.stream;
     const controller = new AbortController();
     options.onController?.(controller);
     try {
@@ -190,20 +204,7 @@ export class GeminiProApi implements LLMApi {
         Google.ChatPath(modelConfig.model),
         shouldStream,
       );
-
-      const chatPayload = {
-        method: "POST",
-        body: JSON.stringify(requestPayload),
-        signal: controller.signal,
-        headers: getHeaders(),
-      };
-
-      const isThinking = options.config.model.includes("-thinking");
-      // make a fetch request
-      const requestTimeoutId = setTimeout(
-        () => controller.abort(),
-        getTimeoutMSByModel(options.config.model),
-      );
+      const headers = getHeaders();
 
       if (shouldStream) {
         const [tools, funcs] = usePluginStore
@@ -211,10 +212,10 @@ export class GeminiProApi implements LLMApi {
           .getAsTools(
             useChatStore.getState().currentSession().mask?.plugin || [],
           );
-        return stream(
+        return streamWithThink(
           chatPath,
           requestPayload,
-          getHeaders(),
+          headers,
           // @ts-ignore
           tools.length > 0
             ? // @ts-ignore
@@ -224,12 +225,14 @@ export class GeminiProApi implements LLMApi {
           controller,
           // parseSSE
           (text: string, runTools: ChatMessageTool[]) => {
-            // console.log("parseSSE", text, runTools);
             const chunkJson = JSON.parse(text);
+            const parts = chunkJson?.candidates?.at(0)?.content?.parts;
+            if (!Array.isArray(parts) || parts.length === 0) {
+              return { isThinking: false, content: "" };
+            }
 
-            const functionCall = chunkJson?.candidates
-              ?.at(0)
-              ?.content.parts.at(0)?.functionCall;
+            const functionCall = parts.find((part: any) => part?.functionCall)
+              ?.functionCall;
             if (functionCall) {
               const { name, args } = functionCall;
               runTools.push({
@@ -241,10 +244,34 @@ export class GeminiProApi implements LLMApi {
                 },
               });
             }
-            return chunkJson?.candidates
-              ?.at(0)
-              ?.content.parts?.map((part: { text: string }) => part.text)
+
+            const thoughtText = parts
+              .filter(
+                (part: any) => part?.thought && typeof part?.text === "string",
+              )
+              .map((part: { text: string }) => part.text)
               .join("\n\n");
+            const answerText = parts
+              .filter(
+                (part: any) => !part?.thought && typeof part?.text === "string",
+              )
+              .map((part: { text: string }) => part.text)
+              .join("\n\n");
+
+            if (thoughtText && !answerText) {
+              return { isThinking: true, content: thoughtText };
+            }
+            if (thoughtText && answerText) {
+              const quotedThought = thoughtText
+                .split("\n\n")
+                .map((line: string) => `> ${line}`)
+                .join("\n\n");
+              return {
+                isThinking: false,
+                content: `${quotedThought}\n\n${answerText}`,
+              };
+            }
+            return { isThinking: false, content: answerText };
           },
           // processToolMessage, include tool_calls message and tool call results
           (
@@ -277,7 +304,7 @@ export class GeminiProApi implements LLMApi {
                       name: result.name,
                       response: {
                         name: result.name,
-                        content: result.content, // TODO just text content...
+                        content: result.content,
                       },
                     },
                   },
@@ -288,17 +315,40 @@ export class GeminiProApi implements LLMApi {
           options,
         );
       } else {
-        const res = await fetch(chatPath, chatPayload);
-        clearTimeout(requestTimeoutId);
+        const requestTimeoutId = setTimeout(
+          () => controller.abort(),
+          getTimeoutMSByModel(options.config.model),
+        );
+        const chatPayload = {
+          method: "POST",
+          body: JSON.stringify(requestPayload),
+          signal: controller.signal,
+          headers,
+        };
+        let res: Response;
+        try {
+          res = await fetch(chatPath, chatPayload);
+        } finally {
+          clearTimeout(requestTimeoutId);
+        }
         const resJson = await res.json();
+        if (!res.ok) {
+          options.onError?.(
+            new Error(
+              resJson?.error?.message ||
+                `Request failed with status ${res.status}`,
+            ),
+          );
+          return;
+        }
         if (resJson?.promptFeedback?.blockReason) {
-          // being blocked
           options.onError?.(
             new Error(
               "Message is being blocked for reason: " +
                 resJson.promptFeedback.blockReason,
             ),
           );
+          return;
         }
         const message = apiClient.extractMessage(resJson);
         options.onFinish(message, res);
@@ -308,9 +358,11 @@ export class GeminiProApi implements LLMApi {
       options.onError?.(e as Error);
     }
   }
+
   usage(): Promise<LLMUsage> {
     throw new Error("Method not implemented.");
   }
+
   async models(): Promise<LLMModel[]> {
     return [];
   }

@@ -1,8 +1,5 @@
-import {
-  CACHE_URL_PREFIX,
-  UPLOAD_URL,
-  REQUEST_TIMEOUT_MS,
-} from "@/app/constant";
+import { CACHE_URL_PREFIX, UPLOAD_URL } from "@/app/constant";
+import { getTimeoutMSByModel } from "./timeout";
 import { MultimodalContent, RequestMessage } from "@/app/client/api";
 import Locale from "@/app/locales";
 import {
@@ -314,7 +311,7 @@ export function stream(
     };
     const requestTimeoutId = setTimeout(
       () => controller.abort(),
-      REQUEST_TIMEOUT_MS,
+      getTimeoutMSByModel(options?.config?.model ?? ""),
     );
     fetchEventSource(chatPath, {
       fetch: tauriFetch as any,
@@ -540,7 +537,7 @@ export function streamWithThink(
     };
     const requestTimeoutId = setTimeout(
       () => controller.abort(),
-      REQUEST_TIMEOUT_MS,
+      getTimeoutMSByModel(options?.config?.model ?? ""),
     );
     fetchEventSource(chatPath, {
       fetch: tauriFetch as any,

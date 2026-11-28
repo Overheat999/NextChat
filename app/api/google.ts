@@ -1,20 +1,27 @@
 import { NextRequest, NextResponse } from "next/server";
 import { auth } from "./auth";
-import { getServerSideConfig } from "@/app/config/server";
-import { ApiPath, GEMINI_BASE_URL, ModelProvider } from "@/app/constant";
+import { getServerSideConfig, ServerConfig } from "@/app/config/server";
+import {
+  ApiPath,
+  GEMINI_BASE_URL,
+  ModelProvider,
+  ServiceProvider,
+} from "@/app/constant";
 import { prettyObject } from "@/app/utils/format";
+import { isModelNotavailableInServer } from "@/app/utils/model";
 
-const serverConfig = getServerSideConfig();
+const ALLOWED_GOOGLE_MODEL_PATH =
+  /^\/v1(?:beta)?\/models\/([^/:]+)(?::(streamGenerateContent|generateContent|countTokens))?$/;
 
 export async function handle(
   req: NextRequest,
   { params }: { params: { provider: string; path: string[] } },
 ) {
-  console.log("[Google Route] params ", params);
-
   if (req.method === "OPTIONS") {
     return NextResponse.json({ body: "OK" }, { status: 200 });
   }
+
+  const serverConfig = getServerSideConfig();
 
   const authResult = auth(req, ModelProvider.GeminiPro);
   if (authResult.error) {
@@ -23,11 +30,48 @@ export async function handle(
     });
   }
 
-  const bearToken =
-    req.headers.get("x-goog-api-key") || req.headers.get("Authorization") || "";
-  const token = bearToken.trim().replaceAll("Bearer ", "").trim();
+  let path = `${req.nextUrl.pathname}`.replaceAll(ApiPath.Google, "");
+  if (!path.startsWith("/")) {
+    path = `/${path}`;
+  }
 
-  const apiKey = token ? token : serverConfig.googleApiKey;
+  const modelMatch = path.match(ALLOWED_GOOGLE_MODEL_PATH);
+  if (!modelMatch) {
+    return NextResponse.json(
+      {
+        error: true,
+        message: "unsupported google api path",
+      },
+      { status: 403 },
+    );
+  }
+
+  const modelName = decodeURIComponent(modelMatch[1]);
+  if (
+    serverConfig.customModels &&
+    isModelNotavailableInServer(serverConfig.customModels, modelName, [
+      ServiceProvider.Google,
+      modelName,
+    ])
+  ) {
+    return NextResponse.json(
+      {
+        error: true,
+        message: `you are not allowed to use ${modelName} model`,
+      },
+      { status: 403 },
+    );
+  }
+
+  const bearToken = serverConfig.hideUserApiKey
+    ? ""
+    : req.headers.get("x-goog-api-key") ||
+      req.headers.get("Authorization") ||
+      "";
+  const token = bearToken.trim().replaceAll("Bearer ", "").trim();
+  const apiKey = serverConfig.hideUserApiKey
+    ? serverConfig.googleApiKey
+    : token || serverConfig.googleApiKey;
 
   if (!apiKey) {
     return NextResponse.json(
@@ -40,9 +84,9 @@ export async function handle(
       },
     );
   }
+
   try {
-    const response = await request(req, apiKey);
-    return response;
+    return await request(req, apiKey, path, serverConfig);
   } catch (e) {
     console.error("[Google] ", e);
     return NextResponse.json(prettyObject(e));
@@ -68,23 +112,23 @@ export const preferredRegion = [
   "syd1",
 ];
 
-async function request(req: NextRequest, apiKey: string) {
+async function request(
+  req: NextRequest,
+  apiKey: string,
+  path: string,
+  serverConfig: ServerConfig,
+) {
   const controller = new AbortController();
 
   let baseUrl = serverConfig.googleUrl || GEMINI_BASE_URL;
-
-  let path = `${req.nextUrl.pathname}`.replaceAll(ApiPath.Google, "");
-
   if (!baseUrl.startsWith("http")) {
     baseUrl = `https://${baseUrl}`;
   }
-
   if (baseUrl.endsWith("/")) {
     baseUrl = baseUrl.slice(0, -1);
   }
 
-  console.log("[Proxy] ", path);
-  console.log("[Base Url]", baseUrl);
+  console.log("[Google Proxy]", req.method, path);
 
   const timeoutId = setTimeout(
     () => {
@@ -92,21 +136,22 @@ async function request(req: NextRequest, apiKey: string) {
     },
     10 * 60 * 1000,
   );
-  const fetchUrl = `${baseUrl}${path}${
-    req?.nextUrl?.searchParams?.get("alt") === "sse" ? "?alt=sse" : ""
-  }`;
 
-  console.log("[Fetch Url] ", fetchUrl);
+  const searchParams = new URLSearchParams(req.nextUrl.searchParams);
+  searchParams.delete("path");
+  searchParams.delete("provider");
+  searchParams.delete("key");
+  const queryString = searchParams.toString();
+  const fetchUrl = `${baseUrl}${path}${queryString ? `?${queryString}` : ""}`;
+
   const fetchOptions: RequestInit = {
     headers: {
       "Content-Type": "application/json",
       "Cache-Control": "no-store",
-      "x-goog-api-key":
-        req.headers.get("x-goog-api-key") ||
-        (req.headers.get("Authorization") ?? "").replace("Bearer ", ""),
+      "x-goog-api-key": apiKey,
     },
     method: req.method,
-    body: req.body,
+    body: req.method === "GET" || req.method === "HEAD" ? undefined : req.body,
     // to fix #2485: https://stackoverflow.com/questions/55920957/cloudflare-worker-typeerror-one-time-use-body
     redirect: "manual",
     // @ts-ignore
