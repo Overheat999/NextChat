@@ -23,11 +23,9 @@ import MaskIcon from "../icons/mask.svg";
 import MaxIcon from "../icons/max.svg";
 import MinIcon from "../icons/min.svg";
 import ResetIcon from "../icons/reload.svg";
-import ReloadIcon from "../icons/reload.svg";
 import BreakIcon from "../icons/break.svg";
 import SettingsIcon from "../icons/chat-settings.svg";
 import DeleteIcon from "../icons/clear.svg";
-import PinIcon from "../icons/pin.svg";
 import ConfirmIcon from "../icons/confirm.svg";
 import CloseIcon from "../icons/close.svg";
 import CancelIcon from "../icons/cancel.svg";
@@ -38,12 +36,9 @@ import DarkIcon from "../icons/dark.svg";
 import AutoIcon from "../icons/auto.svg";
 import BottomIcon from "../icons/bottom.svg";
 import StopIcon from "../icons/pause.svg";
-import RobotIcon from "../icons/robot.svg";
 import SizeIcon from "../icons/size.svg";
 import QualityIcon from "../icons/hd.svg";
 import StyleIcon from "../icons/palette.svg";
-import PluginIcon from "../icons/plugin.svg";
-import ShortcutkeyIcon from "../icons/shortcutkey.svg";
 import McpToolIcon from "../icons/tool.svg";
 import HeadphoneIcon from "../icons/headphone.svg";
 import {
@@ -57,7 +52,6 @@ import {
   useAccessStore,
   useAppConfig,
   useChatStore,
-  usePluginStore,
 } from "../store";
 
 import {
@@ -72,7 +66,6 @@ import {
   supportsCustomSize,
   useMobileScreen,
   selectOrCopy,
-  showPlugins,
 } from "../utils";
 
 import { uploadImage as uploadImageRemote } from "@/app/utils/chat";
@@ -82,7 +75,7 @@ import dynamic from "next/dynamic";
 import { ChatControllerPool } from "../client/controller";
 import { DalleQuality, DalleStyle, ModelSize } from "../typing";
 import { Prompt, usePromptStore } from "../store/prompt";
-import Locale, { getLang } from "../locales";
+import Locale from "../locales";
 import {
   ChevronDownIcon,
   GeminiMenuIcon,
@@ -93,6 +86,7 @@ import {
   SendArrowIcon,
   getGeminiWelcomeGreeting,
 } from "./gemini-icons";
+import { useMobileSidebar } from "./mobile-sidebar-context";
 
 import { IconButton } from "./button";
 import styles from "./chat.module.scss";
@@ -596,7 +590,6 @@ export function ChatActions(props: {
   const config = useAppConfig();
   const navigate = useNavigate();
   const chatStore = useChatStore();
-  const pluginStore = usePluginStore();
   const session = chatStore.currentSession();
 
   const theme = config.theme;
@@ -622,7 +615,6 @@ export function ChatActions(props: {
   const [internalToolsMenu, setInternalToolsMenu] = useState(false);
   const showToolsMenu = props.showToolsMenu ?? internalToolsMenu;
   const setShowToolsMenu = props.setShowToolsMenu ?? setInternalToolsMenu;
-  const [showPluginSelector, setShowPluginSelector] = useState(false);
   const [showUploadImage, setShowUploadImage] = useState(false);
 
   const [showSizeSelector, setShowSizeSelector] = useState(false);
@@ -648,56 +640,33 @@ export function ChatActions(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentModel]);
 
-  const lang = getLang();
-  const chatTabLabel = lang === "cn" ? "对话" : lang === "tw" ? "對話" : "Chat";
-  const settingsTabLabel =
-    lang === "cn" ? "设定" : lang === "tw" ? "設定" : "Setup";
-
   return (
     <>
-      <div className={styles["gemini-above-capsule"]}>
-        <div className={styles["gemini-mode-pill"]}>
-          <button
-            type="button"
-            className={clsx(
-              styles["gemini-mode-tab"],
-              styles["gemini-mode-tab-active"],
-            )}
-            onClick={() => props.onFocusInput?.()}
-          >
-            {chatTabLabel}
-          </button>
-          <button
-            type="button"
-            className={styles["gemini-mode-tab"]}
-            onClick={props.showPromptModal}
-          >
-            {settingsTabLabel}
-          </button>
+      {(couldStop || !props.hitBottom) && (
+        <div className={styles["gemini-above-capsule"]}>
+          {couldStop && (
+            <button
+              type="button"
+              className={styles["gemini-floating-chip"]}
+              onClick={stopAll}
+            >
+              <StopIcon />
+              <span>{Locale.Chat.InputActions.Stop}</span>
+            </button>
+          )}
+
+          {!props.hitBottom && (
+            <button
+              type="button"
+              className={styles["gemini-floating-chip"]}
+              onClick={props.scrollToBottom}
+            >
+              <BottomIcon />
+              <span>{Locale.Chat.InputActions.ToBottom}</span>
+            </button>
+          )}
         </div>
-
-        {couldStop && (
-          <button
-            type="button"
-            className={styles["gemini-floating-chip"]}
-            onClick={stopAll}
-          >
-            <StopIcon />
-            <span>{Locale.Chat.InputActions.Stop}</span>
-          </button>
-        )}
-
-        {!props.hitBottom && (
-          <button
-            type="button"
-            className={styles["gemini-floating-chip"]}
-            onClick={props.scrollToBottom}
-          >
-            <BottomIcon />
-            <span>{Locale.Chat.InputActions.ToBottom}</span>
-          </button>
-        )}
-      </div>
+      )}
 
       {showModelSelector && (
         <Selector
@@ -771,23 +740,6 @@ export function ChatActions(props: {
               session.mask.modelConfig.style = style;
             });
             showToast(style);
-          }}
-        />
-      )}
-
-      {showPluginSelector && (
-        <Selector
-          multiple
-          defaultSelectedValue={chatStore.currentSession().mask?.plugin}
-          items={pluginStore.getAll().map((item) => ({
-            title: `${item?.title}@${item?.version}`,
-            value: item?.id,
-          }))}
-          onClose={() => setShowPluginSelector(false)}
-          onSelection={(s) => {
-            chatStore.updateTargetSession(session, (session) => {
-              session.mask.plugin = s as string[];
-            });
           }}
         />
       )}
@@ -893,21 +845,6 @@ export function ChatActions(props: {
               className={styles["gemini-menu-item"]}
               onClick={() => {
                 setShowToolsMenu(false);
-                setShowModelSelector(true);
-              }}
-            >
-              <span className={styles["gemini-menu-item-icon"]}>
-                <RobotIcon />
-              </span>
-              <span className={styles["gemini-menu-item-text"]}>
-                {Locale.Settings.Model}
-              </span>
-            </button>
-            <button
-              type="button"
-              className={styles["gemini-menu-item"]}
-              onClick={() => {
-                setShowToolsMenu(false);
                 nextTheme();
               }}
             >
@@ -975,27 +912,6 @@ export function ChatActions(props: {
                 </button>
               </>
             )}
-            {showPlugins(currentProviderName, currentModel) && (
-              <button
-                type="button"
-                className={styles["gemini-menu-item"]}
-                onClick={() => {
-                  setShowToolsMenu(false);
-                  if (pluginStore.getAll().length == 0) {
-                    navigate(Path.Plugins);
-                  } else {
-                    setShowPluginSelector(true);
-                  }
-                }}
-              >
-                <span className={styles["gemini-menu-item-icon"]}>
-                  <PluginIcon />
-                </span>
-                <span className={styles["gemini-menu-item-text"]}>
-                  {Locale.Plugin.Name}
-                </span>
-              </button>
-            )}
             {config.realtimeConfig.enable && (
               <button
                 type="button"
@@ -1014,26 +930,9 @@ export function ChatActions(props: {
               </button>
             )}
             {!isMobileScreen && (
-              <>
-                <button
-                  type="button"
-                  className={styles["gemini-menu-item"]}
-                  onClick={() => {
-                    setShowToolsMenu(false);
-                    props.setShowShortcutKeyModal(true);
-                  }}
-                >
-                  <span className={styles["gemini-menu-item-icon"]}>
-                    <ShortcutkeyIcon />
-                  </span>
-                  <span className={styles["gemini-menu-item-text"]}>
-                    {Locale.Chat.ShortcutKey.Title}
-                  </span>
-                </button>
-                <div onClick={() => setShowToolsMenu(false)}>
-                  <MCPAction />
-                </div>
-              </>
+              <div onClick={() => setShowToolsMenu(false)}>
+                <MCPAction />
+              </div>
             )}
           </div>
         </>
@@ -1462,19 +1361,6 @@ function _Chat() {
     inputRef.current?.focus();
   };
 
-  const onPinMessage = (message: ChatMessage) => {
-    chatStore.updateTargetSession(session, (session) =>
-      session.mask.context.push(message),
-    );
-
-    showToast(Locale.Chat.Actions.PinToastContent, {
-      text: Locale.Chat.Actions.PinToastAction,
-      onClick: () => {
-        setShowPromptModal(true);
-      },
-    });
-  };
-
   const accessStore = useAccessStore();
   const [speechStatus, setSpeechStatus] = useState(false);
   const [speechLoading, setSpeechLoading] = useState(false);
@@ -1876,6 +1762,7 @@ function _Chat() {
   const [showModelSelector, setShowModelSelector] = useState(false);
   const [showToolsMenu, setShowToolsMenu] = useState(false);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const mobileSidebar = useMobileSidebar();
   const { currentModel, currentModelName } = useChatModels();
   const couldStop = ChatControllerPool.hasPending();
   const canUploadImage = isVisionModel(currentModel);
@@ -1892,7 +1779,7 @@ function _Chat() {
                 className={styles["gemini-circle-btn"]}
                 title={Locale.Chat.Actions.ChatList}
                 aria={Locale.Chat.Actions.ChatList}
-                onClick={() => navigate(Path.Home)}
+                onClick={() => mobileSidebar.open()}
               />
             )}
 
@@ -1970,22 +1857,6 @@ function _Chat() {
                       </span>
                       <span className={styles["gemini-menu-item-text"]}>
                         {Locale.Chat.InputActions.Settings}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className={styles["gemini-menu-item"]}
-                      onClick={() => {
-                        setShowMoreMenu(false);
-                        showToast(Locale.Chat.Actions.RefreshToast);
-                        chatStore.summarizeSession(true, session);
-                      }}
-                    >
-                      <span className={styles["gemini-menu-item-icon"]}>
-                        <ReloadIcon />
-                      </span>
-                      <span className={styles["gemini-menu-item-text"]}>
-                        {Locale.Chat.Actions.RefreshTitle}
                       </span>
                     </button>
                     <button
@@ -2198,11 +2069,6 @@ function _Chat() {
                                           }
                                         />
 
-                                        <ChatAction
-                                          text={Locale.Chat.Actions.Pin}
-                                          icon={<PinIcon />}
-                                          onClick={() => onPinMessage(message)}
-                                        />
                                         <ChatAction
                                           text={Locale.Chat.Actions.Copy}
                                           icon={<CopyIcon />}

@@ -102,7 +102,10 @@ export function ChatItem(props: {
   );
 }
 
-export function ChatList(props: { narrow?: boolean }) {
+export function ChatList(props: {
+  narrow?: boolean;
+  onSelectSession?: () => void;
+}) {
   const [sessions, selectedIndex, selectSession, moveSession] = useChatStore(
     (state) => [
       state.sessions,
@@ -152,6 +155,7 @@ export function ChatList(props: { narrow?: boolean }) {
                 onClick={() => {
                   navigate(Path.Chat);
                   selectSession(i);
+                  props.onSelectSession?.();
                 }}
                 onDelete={async () => {
                   if (

@@ -1023,6 +1023,13 @@
   max-height: 180px;
   line-height: 1.45;
   overflow-y: auto;
+
+  &::placeholder {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    opacity: 0.55;
+  }
 }
 
 .chat-input:focus {
@@ -1057,6 +1064,19 @@
 }
 
 @media only screen and (max-width: 600px) {
+  .gemini-header-left {
+    gap: 6px;
+  }
+
+  .gemini-model-trigger {
+    padding: 6px 6px;
+    margin-left: 0;
+  }
+
+  .gemini-model-label {
+    font-size: 15.5px;
+  }
+
   .chat-input {
     font-size: 16px !important;
   }

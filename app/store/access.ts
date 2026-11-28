@@ -27,6 +27,7 @@ import { DEFAULT_CONFIG } from "./config";
 import { getModelProvider } from "../utils/model";
 
 let fetchState = 0; // 0 not fetch, 1 fetching, 2 done
+let fetchPromise: Promise<void> | undefined;
 
 const isApp = getClientConfig()?.buildMode === "export";
 
@@ -250,9 +251,11 @@ export const useAccessStore = createPersistStore(
       );
     },
     fetch() {
-      if (fetchState > 0 || getClientConfig()?.buildMode === "export") return;
+      if (fetchState > 0 || getClientConfig()?.buildMode === "export") {
+        return fetchPromise ?? Promise.resolve();
+      }
       fetchState = 1;
-      fetch("/api/config", {
+      fetchPromise = fetch("/api/config", {
         method: "post",
         body: null,
         headers: {
@@ -280,6 +283,8 @@ export const useAccessStore = createPersistStore(
         .finally(() => {
           fetchState = 2;
         });
+
+      return fetchPromise;
     },
   }),
   {

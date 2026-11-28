@@ -1,12 +1,12 @@
 .icon-button {
   background-color: var(--white);
-  border-radius: 10px;
+  border-radius: 12px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 10px;
+  padding: 10px 12px;
   cursor: pointer;
-  transition: all 0.3s ease;
+  transition: all 0.2s ease;
   overflow: hidden;
   user-select: none;
   outline: none;
@@ -66,7 +66,7 @@
 
 @media only screen and (max-width: 600px) {
   .icon-button {
-    padding: 16px;
+    padding: 10px 14px;
   }
 }
 

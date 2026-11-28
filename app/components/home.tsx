@@ -30,7 +30,9 @@ import { type ClientApi, getClientApi } from "../client/api";
 import { useAccessStore } from "../store";
 import clsx from "clsx";
 import { initializeMcpSystem, isMcpEnabled } from "../mcp/actions";
+import { MobileSidebarContext } from "./mobile-sidebar-context";
 import { showConfirm } from "./ui-lib";
+import { AuthPromptModal } from "./auth-modal";
 import { checkVersionAndPromptCacheClear } from "../utils/version-cache";
 
 export function Loading(props: { noLogo?: boolean }) {
@@ -159,22 +161,46 @@ export function WindowContent(props: { children: React.ReactNode }) {
   );
 }
 
+let hasCheckedStartupPrompts = false;
+
 function Screen() {
   const config = useAppConfig();
   const location = useLocation();
   const isArtifact = location.pathname.includes(Path.Artifacts);
-  const isHome = location.pathname === Path.Home;
   const isAuth = location.pathname === Path.Auth;
   const isSd = location.pathname === Path.Sd;
   const isSdNew = location.pathname === Path.SdNew;
 
   const isMobileScreen = useMobileScreen();
+  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
+  const accessHydrated = useAccessStore((s) => s._hasHydrated);
+  const [showAuthModal, setShowAuthModal] = useState(false);
   const shouldTightBorder =
     getClientConfig()?.isApp || (config.tightBorder && !isMobileScreen);
 
   useEffect(() => {
     loadAsyncGoogleFont();
   }, []);
+
+  useEffect(() => {
+    setMobileDrawerOpen(false);
+  }, [location.pathname, isMobileScreen]);
+
+  useEffect(() => {
+    if (!accessHydrated || hasCheckedStartupPrompts) return;
+    hasCheckedStartupPrompts = true;
+
+    (async () => {
+      await useAccessStore.getState().fetch();
+      await checkVersionAndPromptCacheClear({
+        confirm: showConfirm,
+        lang: getLang(),
+      });
+      if (!isAuth && !useAccessStore.getState().isAuthorized()) {
+        setShowAuthModal(true);
+      }
+    })();
+  }, [accessHydrated, isAuth]);
 
   if (isArtifact) {
     return (
@@ -188,11 +214,23 @@ function Screen() {
     if (isSd) return <Sd />;
     if (isSdNew) return <Sd />;
     return (
-      <>
+      <MobileSidebarContext.Provider
+        value={{
+          open: () => setMobileDrawerOpen(true),
+          close: () => setMobileDrawerOpen(false),
+        }}
+      >
+        {isMobileScreen && mobileDrawerOpen && (
+          <div
+            className={styles["mobile-drawer-backdrop"]}
+            onClick={() => setMobileDrawerOpen(false)}
+          />
+        )}
         <SideBar
           className={clsx({
-            [styles["sidebar-show"]]: isHome,
+            [styles["sidebar-show"]]: isMobileScreen && mobileDrawerOpen,
           })}
+          onCloseMobile={() => setMobileDrawerOpen(false)}
         />
         <WindowContent>
           <Routes>
@@ -206,7 +244,7 @@ function Screen() {
             <Route path={Path.McpMarket} element={<McpMarketPage />} />
           </Routes>
         </WindowContent>
-      </>
+      </MobileSidebarContext.Provider>
     );
   };
 
@@ -218,6 +256,9 @@ function Screen() {
       })}
     >
       {renderContent()}
+      {showAuthModal && (
+        <AuthPromptModal onClose={() => setShowAuthModal(false)} />
+      )}
     </div>
   );
 }
@@ -244,10 +285,6 @@ export function Home() {
   useEffect(() => {
     console.log("[Config] got config from build time", getClientConfig());
     useAccessStore.getState().fetch();
-    void checkVersionAndPromptCacheClear({
-      confirm: showConfirm,
-      lang: getLang(),
-    });
 
     const initMcp = async () => {
       try {
